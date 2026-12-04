@@ -1,0 +1,56 @@
+name: Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint HTML
+        run: |
+          pip install html5validator
+          html5validator --root . --match "*.html"
+
+      - name: Build image
+        if: always()
+        run: docker build -t test-image .
+
+      - name: Smoke test container
+        if: always()
+        run: |
+          docker run -d -p 8080:80 --name test-container test-image
+          sleep 3
+          if curl -s http://localhost:8080 | grep -q "GitHub"; then
+            echo "OK"
+          else
+            echo "GitHub nick not found in page"
+            exit 1
+          fi
+          docker stop test-container || true
+          docker rm test-container || true
+
+  release:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Build and push
+        run: |
+          IMAGE=ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}
+          docker build -t $IMAGE:latest .
+          docker push $IMAGE:latest
